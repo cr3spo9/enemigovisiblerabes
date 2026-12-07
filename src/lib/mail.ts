@@ -1,5 +1,4 @@
 import "server-only";
-import path from "node:path";
 import { createTransport } from "nodemailer";
 import { findParticipant } from "./participants";
 
@@ -38,24 +37,5 @@ export async function sendMail(mail: Mail): Promise<void> {
   }
 
   const transport = createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
-  await transport.sendMail({
-    from: `"Enemigo visible Rabes" <${user}>`,
-    ...mail,
-    html: toHtml(mail.text),
-    attachments: [{ filename: "logo.jpg", path: path.join(process.cwd(), "public", "logo.jpg"), cid: "logo" }],
-  });
-}
-
-/** Versión HTML del texto: el logo arriba y los enlaces clicables. */
-function toHtml(text: string): string {
-  const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const body = escape(text)
-    .replace(/https?:\/\/\S+/g, (url) => `<a href="${url}">${url}</a>`)
-    .replace(/\n/g, "<br>");
-  return [
-    '<div style="font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;color:#1c1c1e;max-width:520px">',
-    '<img src="cid:logo" alt="Enemigo visible Rabes" width="96" height="96" style="border-radius:12px;display:block;margin-bottom:16px">',
-    body,
-    "</div>",
-  ].join("");
+  await transport.sendMail({ from: `"Enemigo visible Rabes" <${user}>`, ...mail });
 }
