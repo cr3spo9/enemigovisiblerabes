@@ -1,10 +1,10 @@
 import { FORGETFUL_ID, PARTICIPANTS, SUBMITTERS, findParticipant } from "./participants";
 
-export type Outcome = { ok: true; name: string } | { ok: false; reason: string };
+export type Outcome = { ok: true; id: string; name: string } | { ok: false; reason: string };
 
 /**
  * Con las respuestas ya descifradas (sin saber de quién es cada una), calcula
- * el único nombre que nadie ha puesto. Se ejecuta en el navegador de Pablo.
+ * el único nombre que nadie ha puesto. Se ejecuta en el servidor, solo en memoria.
  */
 export function leftover(picks: string[]): Outcome {
   if (picks.length !== SUBMITTERS.length) {
@@ -21,5 +21,5 @@ export function leftover(picks: string[]): Outcome {
   if (free.length !== 1 || free[0].id === FORGETFUL_ID) {
     return { ok: false, reason: "Las respuestas no cuadran con un sorteo válido." };
   }
-  return { ok: true, name: free[0].name };
+  return { ok: true, id: free[0].id, name: free[0].name };
 }

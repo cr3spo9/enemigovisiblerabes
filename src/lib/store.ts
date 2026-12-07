@@ -5,15 +5,14 @@ import path from "node:path";
 // Almacenamiento mínimo. En producción, Redis de Upstash por su API REST
 // (sin SDK, para que sea fácil de auditar). En local, un JSON en .data/.
 //
-// Lo único que se guarda (nada de esto lo puede leer el servidor salvo el
-// estado y quién ha apuntado):
-//   evr:lock     candado público de Pablo (su llave pública)
+// Lo único que se guarda:
 //   evr:done     conjunto con los ids de quienes ya han apuntado (es público en la web)
-//   evr:sealed   hash id → respuesta cifrada con el candado de Pablo
-//   evr:bag      al terminar: las respuestas cifradas mezcladas, SIN decir de quién es cada una
-//   evr:status   "collecting" | "ready" | "conflict" | "done"
-//   evr:notified candado para no avisar a Pablo dos veces por la misma ronda
-//   evr:cooldown:<id>  freno de un minuto para no reenviar enlaces en bucle
+//   evr:sealed   hash id → respuesta cifrada (se borra entero al terminar)
+//   evr:version  contador que sube con cada respuesta, para cerrar la ronda sin carreras
+//   evr:changes:<id>  cuántas veces ha guardado cada uno (hay un máximo)
+//   evr:result   al terminar: el nombre que le toca a Pablo, cifrado, para su enlace
+//   evr:status   "collecting" | "conflict" | "done"
+//   evr:cooldown:<id>, evr:quota:<día>  frenos para no mandar correos en bucle
 
 interface Kv {
   hset(key: string, field: string, value: string): Promise<void>;
@@ -167,115 +166,84 @@ let kv: Kv | undefined;
 const db = () => (kv ??= createKv());
 
 /**
- * waiting-key: Pablo todavía no ha creado su candado.
- * collecting:  apuntando.
- * ready:       están los diez; Pablo tiene que abrir su enlace. No se puede cambiar nada.
- * conflict:    al abrirlo, Pablo vio que no cuadra (dos personas con el mismo nombre).
- * done:        Pablo ya tiene su nombre. Es definitivo: ya no se puede cambiar nada.
+ * collecting: apuntando.
+ * conflict:   están los diez, pero dos personas han puesto el mismo nombre.
+ * done:       Pablo ya tiene su enlace. Es definitivo: ya no se puede cambiar nada.
  */
-export type Status = "waiting-key" | "collecting" | "ready" | "conflict" | "done";
+export type Status = "collecting" | "conflict" | "done";
+
+/** Veces que cada uno puede guardar. Evita ir probando nombres para deducir el de Pablo. */
+export const MAX_SAVES = 5;
 
 const K = {
-  lock: "evr:lock",
   done: "evr:done",
   sealed: "evr:sealed",
-  bag: "evr:bag",
+  version: "evr:version",
+  result: "evr:result",
   status: "evr:status",
-  notified: "evr:notified",
+  changes: (id: string) => `evr:changes:${id}`,
   quota: () => `evr:quota:${new Date().toISOString().slice(0, 10)}`,
   cooldown: (id: string) => `evr:cooldown:${id}`,
 };
 
 // ---- Operaciones atómicas --------------------------------------------------
 
-/** Guarda una respuesta si la ronda está abierta y se cifró con el candado actual. */
-const SAVE_SEALED: AtomicOp = {
+/** Guarda una respuesta si la ronda sigue abierta y no ha agotado sus cambios. */
+const SAVE: AtomicOp = {
   lua: `
-    local status = redis.call("GET", KEYS[1])
-    if status == "ready" or status == "done" then return "closed" end
-    if redis.call("GET", KEYS[2]) ~= ARGV[3] then return "stale" end
-    redis.call("HSET", KEYS[3], ARGV[1], ARGV[2])
-    redis.call("SADD", KEYS[4], ARGV[1])
+    if redis.call("GET", KEYS[1]) == "done" then return "closed" end
+    local used = tonumber(redis.call("GET", KEYS[5]) or "0")
+    if used >= tonumber(ARGV[3]) then return "limit" end
+    redis.call("SET", KEYS[5], tostring(used + 1))
+    redis.call("HSET", KEYS[2], ARGV[1], ARGV[2])
+    redis.call("SADD", KEYS[3], ARGV[1])
+    redis.call("INCR", KEYS[4])
     return "ok"`,
-  js: (get, d, [status, lock, sealed, done], [giver, value, expectedLock]) => {
-    if (get(status) === "ready" || get(status) === "done") return "closed";
-    if (get(lock) !== expectedLock) return "stale";
+  js: (get, d, [status, sealed, done, version, changes], [giver, value, max]) => {
+    if (get(status) === "done") return "closed";
+    const used = Number(get(changes) ?? "0");
+    if (used >= Number(max)) return "limit";
+    d.strings[changes] = { value: String(used + 1) };
     d.hashes[sealed] = { ...d.hashes[sealed], [giver]: value };
     d.sets[done] = Array.from(new Set([...(d.sets[done] ?? []), giver]));
+    d.strings[version] = { value: String(Number(get(version) ?? "0") + 1) };
     return "ok";
   },
 };
 
-/** Si ya ha apuntado todo el mundo, pasa a "ready". Nunca saca de "ready" ni de "done". */
-const MARK_READY_IF_COMPLETE: AtomicOp = {
-  lua: `
-    local status = redis.call("GET", KEYS[1])
-    if status == "ready" or status == "done" then return status end
-    if redis.call("SCARD", KEYS[2]) >= tonumber(ARGV[1]) then
-      redis.call("SET", KEYS[1], "ready")
-      return "ready"
-    end
-    redis.call("SET", KEYS[1], "collecting")
-    return "collecting"`,
-  js: (get, d, [status, done], [total]) => {
-    const current = get(status);
-    if (current === "ready" || current === "done") return current;
-    const next = (d.sets[done] ?? []).length >= Number(total) ? "ready" : "collecting";
-    d.strings[status] = { value: next };
-    return next;
-  },
-};
-
-/** Pablo confirma que cuadra: queda solo la bolsa mezclada y la ronda se cierra. */
+/**
+ * Cierra la ronda con el resultado ya calculado, solo si nadie ha guardado
+ * nada desde que se leyeron las respuestas (misma versión). Borra las respuestas.
+ */
 const FINISH: AtomicOp = {
   lua: `
-    if redis.call("GET", KEYS[1]) ~= "ready" then return "skip" end
-    if redis.call("HLEN", KEYS[2]) ~= tonumber(ARGV[2]) then return "skip" end
-    redis.call("SET", KEYS[3], ARGV[1])
-    redis.call("DEL", KEYS[2])
+    if redis.call("GET", KEYS[1]) == "done" then return "skip" end
+    if (redis.call("GET", KEYS[2]) or "0") ~= ARGV[1] then return "skip" end
+    redis.call("SET", KEYS[3], ARGV[2])
+    redis.call("DEL", KEYS[4])
     redis.call("SET", KEYS[1], "done")
     return "ok"`,
-  js: (get, d, [status, sealed, bag], [bagJson, count]) => {
-    if (get(status) !== "ready") return "skip";
-    if (Object.keys(d.hashes[sealed] ?? {}).length !== Number(count)) return "skip";
-    d.strings[bag] = { value: bagJson };
+  js: (get, d, [status, version, result, sealed], [expected, value]) => {
+    if (get(status) === "done") return "skip";
+    if ((get(version) ?? "0") !== expected) return "skip";
+    d.strings[result] = { value };
     delete d.hashes[sealed];
     d.strings[status] = { value: "done" };
     return "ok";
   },
 };
 
-/** Pablo avisa de que no cuadra: se reabre para corregir. */
-const MARK_CONFLICT: AtomicOp = {
+/** Pone "collecting" o "conflict" si no ha cambiado nada desde la lectura y no está cerrada. */
+const SET_STATUS_IF_CURRENT: AtomicOp = {
   lua: `
-    if redis.call("GET", KEYS[1]) ~= "ready" then return "skip" end
-    redis.call("SET", KEYS[1], "conflict")
-    redis.call("DEL", KEYS[2])
+    if redis.call("GET", KEYS[1]) == "done" then return "skip" end
+    if (redis.call("GET", KEYS[2]) or "0") ~= ARGV[1] then return "skip" end
+    redis.call("SET", KEYS[1], ARGV[2])
     return "ok"`,
-  js: (get, d, [status, notified]) => {
-    if (get(status) !== "ready") return "skip";
-    d.strings[status] = { value: "conflict" };
-    delete d.strings[notified];
-    return "ok";
-  },
-};
-
-/** Candado nuevo de Pablo: empieza de cero. No se puede una vez terminado. */
-const REPLACE_LOCK: AtomicOp = {
-  lua: `
-    if redis.call("GET", KEYS[1]) == "done" then return "closed" end
-    redis.call("DEL", KEYS[3], KEYS[4], KEYS[5], KEYS[6])
-    redis.call("SET", KEYS[2], ARGV[1])
-    redis.call("SET", KEYS[1], "collecting")
-    return "ok"`,
-  js: (get, d, [status, lock, sealed, done, bag, notified], [publicKey]) => {
-    if (get(status) === "done") return "closed";
-    delete d.hashes[sealed];
-    delete d.sets[done];
-    delete d.strings[bag];
-    delete d.strings[notified];
-    d.strings[lock] = { value: publicKey };
-    d.strings[status] = { value: "collecting" };
+  js: (get, d, [status, version], [expected, value]) => {
+    if (get(status) === "done") return "skip";
+    if ((get(version) ?? "0") !== expected) return "skip";
+    d.strings[status] = { value };
     return "ok";
   },
 };
@@ -297,42 +265,27 @@ const COUNT_QUOTA: AtomicOp = {
 
 export const store = {
   async status(): Promise<Status> {
-    if (!(await db().get(K.lock))) return "waiting-key";
     return ((await db().get(K.status)) as Status | null) ?? "collecting";
   },
 
-  /** Candado público de Pablo, o null si aún no lo ha creado. */
-  lock: () => db().get(K.lock),
-  /** Pone un candado nuevo y empieza de cero: lo cifrado con el anterior ya no sirve. */
-  replaceLock: (publicKey: string) =>
-    db().atomic(REPLACE_LOCK, [K.status, K.lock, K.sealed, K.done, K.bag, K.notified], [publicKey]) as Promise<
-      "ok" | "closed"
-    >,
-
   doneIds: () => db().smembers(K.done),
 
-  saveSealed: (giver: string, sealed: string, expectedLock: string) =>
-    db().atomic(SAVE_SEALED, [K.status, K.lock, K.sealed, K.done], [giver, sealed, expectedLock]) as Promise<
-      "ok" | "closed" | "stale"
+  savePick: (giver: string, sealed: string) =>
+    db().atomic(SAVE, [K.status, K.sealed, K.done, K.version, K.changes(giver)], [giver, sealed, String(MAX_SAVES)]) as Promise<
+      "ok" | "closed" | "limit"
     >,
-  markReadyIfComplete: (total: number) =>
-    db().atomic(MARK_READY_IF_COMPLETE, [K.status, K.done], [String(total)]) as Promise<Status>,
 
-  sealedByGiver: () => db().hgetall(K.sealed),
-  finish: (bag: string[], count: number) =>
-    db().atomic(FINISH, [K.status, K.sealed, K.bag], [JSON.stringify(bag), String(count)]),
-  markConflict: () => db().atomic(MARK_CONFLICT, [K.status, K.notified], []),
-  async bag(): Promise<string[] | null> {
-    const raw = await db().get(K.bag);
-    return raw ? (JSON.parse(raw) as string[]) : null;
+  /** Respuestas cifradas y la versión con la que se leyeron. */
+  async snapshot(): Promise<{ version: string; sealed: Record<string, string> }> {
+    const version = (await db().get(K.version)) ?? "0";
+    return { version, sealed: await db().hgetall(K.sealed) };
   },
+  finish: (version: string, sealedResult: string) =>
+    db().atomic(FINISH, [K.status, K.version, K.result, K.sealed], [version, sealedResult]),
+  setStatusIfCurrent: (version: string, status: "collecting" | "conflict") =>
+    db().atomic(SET_STATUS_IF_CURRENT, [K.status, K.version], [version, status]),
 
-  /**
-   * Evita avisar a Pablo dos veces por la misma ronda. Caduca a la hora por si
-   * el envío se cae a medias; de todos modos Pablo puede pedir su enlace en la portada.
-   */
-  claimNotification: () => db().set(K.notified, "1", { nx: true, ex: 3600 }),
-  releaseNotification: () => db().del(K.notified),
+  sealedResult: () => db().get(K.result),
 
   /** true si se puede mandar el enlace ahora; false si se pidió hace menos de un minuto. */
   claimLinkCooldown: (id: string) => db().set(K.cooldown(id), "1", { nx: true, ex: 60 }),

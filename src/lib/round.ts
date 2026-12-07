@@ -1,77 +1,68 @@
 import "server-only";
-import { randomInt } from "node:crypto";
-import { linkToken } from "./crypto";
+import { decryptPick, encryptPick, linkToken } from "./crypto";
+import { leftover } from "./leftover";
 import { emailOf, sendMail } from "./mail";
 import { FORGETFUL_ID, SUBMITTERS, findParticipant } from "./participants";
 import { store, type Status } from "./store";
 import { baseUrl } from "./url";
 
-// Marcha de la ronda. Aquí NO se descifra nada: el servidor no tiene la llave.
-// Solo sabe quién ha apuntado ya y guarda textos cifrados con el candado de Pablo.
+/** Identificador con el que se cifra el resultado de Pablo. */
+const RESULT_ID = `resultado-${FORGETFUL_ID}`;
 
 export async function pabloUrl(): Promise<string> {
   return `${await baseUrl()}/pablo/${linkToken(FORGETFUL_ID, "owner")}`;
 }
 
-/** Tras guardar una respuesta: si ya están los diez, avisa a Pablo (una vez por ronda). */
+/**
+ * Uno de los dos únicos sitios donde se descifra algo (el otro es
+ * `revealResult`, más abajo). Se llama cada vez que alguien guarda:
+ *   1. Si todavía falta gente, no descifra nada.
+ *   2. Si están los diez, descifra las respuestas solo en memoria y calcula
+ *      el único nombre que nadie ha puesto.
+ *   3. Si dos personas han puesto el mismo nombre, marca "conflict" (sin decir quiénes).
+ *   4. Si cuadra, guarda cifrado el nombre de Pablo, BORRA todas las respuestas
+ *      y le manda por correo un enlace para verlo (el nombre no va en el correo).
+ *
+ * No devuelve ni registra nombres: solo el estado.
+ */
 export async function afterSave(): Promise<Status> {
-  const status = await store.markReadyIfComplete(SUBMITTERS.length);
-  if (status !== "ready") return status;
-
-  if (await store.claimNotification()) {
-    try {
-      await sendMail({
-        to: emailOf(FORGETFUL_ID),
-        subject: "Enemigo visible Rabes: ya puedes ver a quién te toca",
-        text: [
-          `Hola, ${findParticipant(FORGETFUL_ID)!.name}:`,
-          "",
-          "Ya han apuntado todos. Abre tu enlace en el mismo móvil u ordenador donde creaste tu candado:",
-          await pabloUrl(),
-          "",
-          "Tu navegador abrirá las respuestas con tu llave y te dirá a quién te toca regalar.",
-        ].join("\n"),
-      });
-    } catch (error) {
-      await store.releaseNotification();
-      throw error;
-    }
+  const { version, sealed } = await store.snapshot();
+  if (SUBMITTERS.some((p) => !sealed[p.id])) {
+    await store.setStatusIfCurrent(version, "collecting");
+    return store.status();
   }
-  return "ready";
+
+  const outcome = leftover(SUBMITTERS.map((p) => decryptPick(p.id, sealed[p.id])));
+  if (!outcome.ok) {
+    await store.setStatusIfCurrent(version, "conflict");
+    return store.status();
+  }
+
+  // Si alguien ha guardado entre medias, la versión no coincide y cierra su petición.
+  if ((await store.finish(version, encryptPick(RESULT_ID, outcome.id))) !== "ok") return store.status();
+
+  try {
+    await sendMail({
+      to: emailOf(FORGETFUL_ID),
+      subject: "Enemigo visible Rabes: ya puedes ver a quién te toca",
+      text: [
+        `Hola, ${findParticipant(FORGETFUL_ID)!.name}:`,
+        "",
+        "Ya han apuntado todos. Entra aquí para ver a quién te toca regalar:",
+        await pabloUrl(),
+        "",
+        "El enlace es solo tuyo: no lo reenvíes. Las respuestas de los demás ya se han borrado.",
+      ].join("\n"),
+    });
+  } catch {
+    // La ronda ya está cerrada; Pablo puede pedir su enlace desde la portada.
+    console.error("No se pudo mandar el correo a Pablo.");
+  }
+  return "done";
 }
 
-function shuffle<T>(items: T[]): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-
-/**
- * Lo que recibe el navegador de Pablo: las respuestas cifradas, mezcladas y
- * sin decir de quién es cada una. Así, aunque las abra, solo ve la lista de
- * nombres que ya tienen dueño, no quién tiene a quién.
- */
-export async function sealedForPablo(status: Status): Promise<string[] | null> {
-  if (status === "done") return store.bag();
-  if (status !== "ready") return null;
-  return shuffle(Object.values(await store.sealedByGiver()));
-}
-
-/**
- * El navegador de Pablo informa de si las respuestas cuadran. El servidor no
- * puede comprobarlo (no puede abrirlas), así que se fía de Pablo para esto.
- */
-export async function recordOutcome(outcome: "ok" | "conflict"): Promise<void> {
-  if (outcome === "conflict") {
-    // Se reabre para corregir; cuando alguien corrija, se vuelve a avisar a Pablo.
-    await store.markConflict();
-    return;
-  }
-  // Se borra la relación "quién → respuesta cifrada" y queda solo la bolsa
-  // mezclada, para que Pablo pueda volver a mirarlo. Es definitivo.
-  const values = Object.values(await store.sealedByGiver());
-  await store.finish(shuffle(values), values.length);
+/** Lo que ve Pablo al abrir su enlace, cuando la ronda está cerrada. */
+export async function revealResult(): Promise<string | null> {
+  const sealed = await store.sealedResult();
+  return sealed ? (findParticipant(decryptPick(RESULT_ID, sealed))?.name ?? null) : null;
 }

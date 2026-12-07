@@ -1,26 +1,22 @@
 import Link from "next/link";
-import { connection } from "next/server";
 import { Suspense } from "react";
 import { isValidLinkToken } from "@/lib/crypto";
 import { FORGETFUL_ID, SUBMITTERS } from "@/lib/participants";
-import { sealedForPablo } from "@/lib/round";
-import { fingerprint } from "@/lib/seal";
+import { revealResult } from "@/lib/round";
 import { store } from "@/lib/store";
 import { Boletin } from "../../boletin";
-import { PabloPanel } from "./pablo-panel";
 
 export default function Page(props: PageProps<"/pablo/[token]">) {
   return (
     <Boletin>
       <Suspense fallback={<p className="summary">Abriendo tu enlace…</p>}>
-        <PabloScreen params={props.params} />
+        <Reveal params={props.params} />
       </Suspense>
     </Boletin>
   );
 }
 
-async function PabloScreen({ params }: { params: PageProps<"/pablo/[token]">["params"] }) {
-  await connection();
+async function Reveal({ params }: { params: PageProps<"/pablo/[token]">["params"] }) {
   const { token } = await params;
 
   if (!isValidLinkToken(FORGETFUL_ID, token, "owner")) {
@@ -35,21 +31,27 @@ async function PabloScreen({ params }: { params: PageProps<"/pablo/[token]">["pa
     );
   }
 
-  const [status, lock, done] = await Promise.all([store.status(), store.lock(), store.doneIds()]);
-  const sealed = await sealedForPablo(status);
+  const name = (await store.status()) === "done" ? await revealResult() : null;
+  if (!name) {
+    const missing = SUBMITTERS.length - (await store.doneIds()).length;
+    return (
+      <section>
+        <h2 className="section">Resolución</h2>
+        <h1 className="heading">Hola, Pablo</h1>
+        <p className="lead">
+          Todavía no está: {missing === 1 ? "falta 1 por apuntar" : missing > 1 ? `faltan ${missing} por apuntar` : "hay un nombre repetido que tienen que corregir"}.
+          Te llegará un correo cuando esté. <Link href="/">Mira quién falta</Link>.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section>
       <h2 className="section">Resolución</h2>
-      <h1 className="heading">Hola, Pablo</h1>
-      <PabloPanel
-        token={token}
-        status={status}
-        lock={lock}
-        lockFingerprint={lock ? await fingerprint(lock) : null}
-        missing={SUBMITTERS.length - done.length}
-        sealed={sealed}
-      />
+      <p className="lead">Hola, Pablo. Una vez apuntados todos los participantes, te toca regalar a:</p>
+      <p className="verdict">{name}</p>
+      <p className="note">Nadie más lo ha visto y las respuestas de los demás ya se han borrado. Guárdalo bien esta vez.</p>
     </section>
   );
 }

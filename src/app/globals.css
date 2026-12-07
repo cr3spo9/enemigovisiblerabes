@@ -388,29 +388,3 @@ a {
   }
 }
 
-/* Página de Pablo: copia de la llave y botón con aspecto de enlace. */
-.backup {
-  display: block;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  font: 0.8125rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  word-break: break-all;
-  resize: vertical;
-}
-
-.linklike {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-details.block > summary {
-  cursor: pointer;
-  font-weight: 600;
-}
