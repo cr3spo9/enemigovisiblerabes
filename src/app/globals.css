@@ -1,12 +1,14 @@
+/* Boletín Oficial de los Rabes: papel blanco, tinta negra y la bandera. */
 :root {
-  --bg: #ffffff;
-  --text: #1c1c1e;
-  --muted: #6b6b70;
-  --line: #e4e4e7;
-  --accent: #2f5bd3;
-  --accent-hover: #2449ad;
-  --ok: #1f7a4d;
-  --error: #b42318;
+  --red: #aa151b; /* rojo oficial de la bandera */
+  --gold: #f1bf00; /* amarillo oficial de la bandera */
+  --ink: #1e1e1e;
+  --muted: #555;
+  --rule: #e4e4e0;
+  --desk: #ececea;
+  --ok: #3c6e47;
+  --serif: var(--font-serif), Georgia, serif;
+  --sans: var(--font-sans), system-ui, sans-serif;
   color-scheme: light;
 }
 
@@ -18,11 +20,9 @@
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans), system-ui, sans-serif;
-  font-size: 1rem;
-  line-height: 1.55;
+  background: var(--desk);
+  color: var(--ink);
+  font: 17px/1.6 var(--serif);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -32,7 +32,7 @@ a {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--red);
   outline-offset: 2px;
 }
 
@@ -45,131 +45,221 @@ a {
   white-space: nowrap;
 }
 
+/* ---------- El documento ---------- */
+
 .page {
-  max-width: 560px;
+  padding: 40px 16px 0;
+}
+
+.doc {
+  max-width: 680px;
   margin: 0 auto;
-  padding: 48px 16px 64px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
 }
 
-.title {
+/* Franja rojigualda: rojo, amarillo, rojo. */
+.doc::before {
+  content: "";
+  display: block;
+  height: 10px;
+  background: linear-gradient(90deg, var(--red) 33.3%, var(--gold) 33.3% 66.6%, var(--red) 66.6%);
+}
+
+.doc__head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 28px 40px 20px;
+  border-bottom: 3px double var(--ink);
+}
+
+.doc__logo {
+  width: 78px;
+  height: 78px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.doc__org {
   margin: 0;
-  font-size: 1.75rem;
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
+  color: var(--red);
+  font: 700 13px/1.3 var(--sans);
 }
 
-.title a {
+.doc__h1,
+.doc__home {
+  display: block;
+  margin: 2px 0 0;
+  font: 700 30px/1.1 var(--serif);
   text-decoration: none;
 }
 
-.intro {
-  margin: 8px 0 32px;
-  color: var(--muted);
+.doc__home:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
 }
 
-.muted {
+.doc__num {
   margin: 4px 0 0;
   color: var(--muted);
+  font: 400 14px/1.3 var(--sans);
 }
 
-.h2 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
+.doc__body {
+  padding: 24px 40px 36px;
 }
 
-/* Estado */
+/* ---------- Texto ---------- */
 
-.status {
-  padding: 24px 0;
-  border-top: 1px solid var(--line);
+.section {
+  margin: 0 0 6px;
+  font: 700 15px/1.3 var(--sans);
+}
+
+.heading {
+  margin: 0 0 8px;
+  font: 700 28px/1.15 var(--serif);
+}
+
+.lead {
+  margin: 0 0 24px;
+  max-width: 60ch;
+}
+
+.note {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.note--box {
+  padding: 10px 14px;
+  border-left: 3px solid var(--gold);
+  background: #fffbea;
+  color: var(--ink);
 }
 
 .summary {
-  margin: 0 0 20px;
-  font-size: 1.25rem;
-  font-weight: 600;
+  margin: 0 0 10px;
+  font: 700 20px/1.3 var(--serif);
 }
 
-.lists {
-  display: grid;
-  gap: 24px;
+.alert {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--red);
+  background: #fdf1f1;
+  font-size: 16px;
 }
 
-@media (min-width: 480px) {
-  .lists {
-    grid-template-columns: 1fr 1fr;
-  }
+.block + .block,
+.lead + .block {
+  margin-top: 8px;
 }
 
-.names {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
+.block + .block {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--ink);
 }
 
-.name {
+/* ---------- Tabla de participantes ---------- */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+}
+
+.table th {
   padding: 6px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.name--done {
+  border-bottom: 1px solid var(--ink);
   color: var(--muted);
+  font: 600 13px/1.3 var(--sans);
+  text-align: left;
 }
 
-.name--done span {
+.table th:last-child,
+.table td:last-child {
+  text-align: right;
+}
+
+.table td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.state {
+  font: 400 14px/1.3 var(--sans);
+}
+
+.state--pending {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.state--done {
   color: var(--ok);
 }
 
-/* Formularios */
-
-.card {
-  margin-top: 8px;
-  padding: 24px 0;
-  border-top: 1px solid var(--line);
+.row--done td:first-child {
+  color: #888;
 }
+
+/* ---------- Formularios ---------- */
 
 .form {
   display: grid;
   gap: 12px;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 .select {
   width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #c9c9cf;
-  border-radius: 8px;
+  padding: 10px 14px;
+  border: 1px solid #888;
+  border-radius: 2px;
   background: #fff;
-  color: var(--text);
-  font: inherit;
+  color: var(--ink);
+  font: 400 16px/1.3 var(--sans);
+}
+
+.confirm {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.confirm strong {
+  color: var(--ink);
 }
 
 .button {
   justify-self: start;
-  padding: 10px 18px;
+  padding: 12px 20px;
   border: 0;
-  border-radius: 8px;
-  background: var(--accent);
+  border-radius: 3px;
+  background: var(--red);
   color: #fff;
-  font: inherit;
-  font-weight: 600;
+  font: 600 15px/1 var(--sans);
   cursor: pointer;
 }
 
 .button:hover {
-  background: var(--accent-hover);
+  background: #8c1015;
 }
 
 .button:disabled {
-  opacity: 0.6;
-  cursor: progress;
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .feedback {
   margin: 12px 0 0;
   min-height: 1.5em;
+  font-size: 16px;
 }
 
 .form .feedback {
@@ -177,95 +267,123 @@ a {
 }
 
 .feedback--error {
-  color: var(--error);
+  color: var(--red);
 }
 
-.footer {
-  margin-top: 16px;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-/* Página del enlace personal */
-
+/* Elegir a quién te tocó: filas de un formulario oficial con su casilla. */
 .options {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
-  margin: 16px 0 0;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
+  margin: 8px 0 0;
   padding: 0;
   border: 0;
+  border-top: 1px solid var(--ink);
 }
 
 .option {
   position: relative;
+  display: block;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
 }
 
 .option input {
   position: absolute;
-  inset: 0;
   opacity: 0;
+  inset: 0;
   margin: 0;
   cursor: pointer;
 }
 
 .option span {
-  display: block;
-  padding: 10px 12px;
-  border: 1px solid #c9c9cf;
-  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+}
+
+.option span::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  background: #fff;
+}
+
+.option:hover span {
+  background: #f7f7f4;
 }
 
 .option input:checked + span {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  font-weight: 600;
+}
+
+.option input:checked + span::before {
+  border-color: var(--red);
+  background: var(--red) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E") center / 12px no-repeat;
 }
 
 .option input:focus-visible + span {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--red);
+  outline-offset: -2px;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-top: 20px;
+  gap: 18px;
+  margin-top: 22px;
+  font-family: var(--sans);
+  font-size: 15px;
 }
 
-.back {
+/* La resolución de Pablo. */
+.verdict {
   margin: 0 0 20px;
-  color: var(--muted);
-  font-size: 0.875rem;
+  padding: 18px 0;
+  border-top: 3px double var(--ink);
+  border-bottom: 3px double var(--ink);
+  color: var(--red);
+  font: 700 clamp(40px, 9vw, 56px)/1.05 var(--serif);
+  text-align: center;
 }
 
-.confirm {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #f2f4fa;
-  font-size: 0.9375rem;
+/* ---------- Pie ---------- */
+
+.foot {
+  max-width: 680px;
+  margin: 16px auto 0;
+  padding: 0 16px 48px;
+  color: #666;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
-.reveal {
-  margin: 0 0 12px;
-  font-size: 3rem;
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-}
+@media (max-width: 560px) {
+  .page {
+    padding-top: 16px;
+  }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
+  .doc__head,
+  .doc__body {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
 
-.brand__logo {
-  flex: none;
-  border-radius: 12px;
-  object-fit: cover;
+  .doc__logo {
+    width: 60px;
+    height: 60px;
+  }
+
+  .doc__h1,
+  .doc__home {
+    font-size: 24px;
+  }
+
+  .options {
+    grid-template-columns: 1fr;
+  }
 }

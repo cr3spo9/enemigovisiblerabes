@@ -3,18 +3,16 @@ import { Suspense } from "react";
 import { isValidLinkToken } from "@/lib/crypto";
 import { PARTICIPANTS, findParticipant, isSubmitter } from "@/lib/participants";
 import { store } from "@/lib/store";
+import { Boletin } from "../../../boletin";
 import { PickForm } from "./pick-form";
 
 export default function Page(props: PageProps<"/apuntar/[persona]/[token]">) {
   return (
-    <main className="page">
-      <p className="back">
-        <Link href="/">Enemigo visible Rabes</Link>
-      </p>
-      <Suspense fallback={<p className="muted">Abriendo tu enlace…</p>}>
+    <Boletin>
+      <Suspense fallback={<p className="summary">Abriendo tu enlace…</p>}>
         <PickScreen params={props.params} />
       </Suspense>
-    </main>
+    </Boletin>
   );
 }
 
@@ -24,9 +22,10 @@ async function PickScreen({ params }: { params: PageProps<"/apuntar/[persona]/[t
   if (!isSubmitter(persona) || !isValidLinkToken(persona, token)) {
     return (
       <section>
-        <h1 className="title">Este enlace no funciona</h1>
-        <p className="intro">
-          Puede que esté cortado. <Link href="/">Pide uno nuevo desde la portada</Link>.
+        <h2 className="section">Enlace no válido</h2>
+        <h1 className="heading">Este enlace no funciona</h1>
+        <p className="lead">
+          Puede que esté cortado al copiarlo. <Link href="/">Pide uno nuevo desde la portada</Link>.
         </p>
       </section>
     );
@@ -38,9 +37,10 @@ async function PickScreen({ params }: { params: PageProps<"/apuntar/[persona]/[t
   if (status === "sent") {
     return (
       <section>
-        <h1 className="title">Ya está, {me.name}</h1>
-        <p className="intro">
-          Estamos todos y Pablo tiene su correo. Las respuestas se han borrado. <Link href="/">Volver a la portada</Link>.
+        <h2 className="section">Notificación personal</h2>
+        <h1 className="heading">Ya está, {me.name}</h1>
+        <p className="lead">
+          Estamos todos y Pablo tiene su enlace. Las respuestas se han borrado. <Link href="/">Volver a la portada</Link>.
         </p>
       </section>
     );
@@ -48,10 +48,11 @@ async function PickScreen({ params }: { params: PageProps<"/apuntar/[persona]/[t
 
   return (
     <section>
-      <h1 className="title">Hola, {me.name}</h1>
-      <p className="intro">¿A quién te tocó en el sorteo?</p>
+      <h2 className="section">Notificación personal</h2>
+      <h1 className="heading">Hola, {me.name}</h1>
+      <p className="lead">¿A quién te tocó en el sorteo?</p>
       {done.includes(me.id) ? (
-        <p className="muted">
+        <p className="note note--box">
           Ya lo apuntaste. No te enseñamos qué pusiste; si te equivocaste, elige otra vez y se sustituye.
         </p>
       ) : null}
