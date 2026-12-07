@@ -327,7 +327,11 @@ export const store = {
     return raw ? (JSON.parse(raw) as string[]) : null;
   },
 
-  claimNotification: () => db().set(K.notified, "1", { nx: true }),
+  /**
+   * Evita avisar a Pablo dos veces por la misma ronda. Caduca a la hora por si
+   * el envío se cae a medias; de todos modos Pablo puede pedir su enlace en la portada.
+   */
+  claimNotification: () => db().set(K.notified, "1", { nx: true, ex: 3600 }),
   releaseNotification: () => db().del(K.notified),
 
   /** true si se puede mandar el enlace ahora; false si se pidió hace menos de un minuto. */
