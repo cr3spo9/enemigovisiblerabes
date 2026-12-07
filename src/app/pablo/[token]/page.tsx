@@ -1,41 +1,55 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { isValidLinkToken } from "@/lib/crypto";
-import { RESULT_ID, revealResult } from "@/lib/draw";
+import { FORGETFUL_ID, SUBMITTERS } from "@/lib/participants";
+import { sealedForPablo } from "@/lib/round";
+import { fingerprint } from "@/lib/seal";
+import { store } from "@/lib/store";
 import { Boletin } from "../../boletin";
+import { PabloPanel } from "./pablo-panel";
 
 export default function Page(props: PageProps<"/pablo/[token]">) {
   return (
     <Boletin>
       <Suspense fallback={<p className="summary">Abriendo tu enlace…</p>}>
-        <Reveal params={props.params} />
+        <PabloScreen params={props.params} />
       </Suspense>
     </Boletin>
   );
 }
 
-async function Reveal({ params }: { params: PageProps<"/pablo/[token]">["params"] }) {
+async function PabloScreen({ params }: { params: PageProps<"/pablo/[token]">["params"] }) {
+  await connection();
   const { token } = await params;
-  const name = isValidLinkToken(RESULT_ID, token) ? await revealResult() : null;
 
-  if (!name) {
+  if (!isValidLinkToken(FORGETFUL_ID, token, "owner")) {
     return (
       <section>
         <h2 className="section">Enlace no válido</h2>
         <h1 className="heading">Este enlace no funciona</h1>
         <p className="lead">
-          Puede que esté cortado o que todavía falte gente por apuntar. <Link href="/">Mira quién falta</Link>.
+          Puede que esté cortado al copiarlo. <Link href="/">Pide uno nuevo desde la portada</Link>.
         </p>
       </section>
     );
   }
 
+  const [status, lock, done] = await Promise.all([store.status(), store.lock(), store.doneIds()]);
+  const sealed = await sealedForPablo(status);
+
   return (
     <section>
       <h2 className="section">Resolución</h2>
-      <p className="lead">Hola, Pablo. Una vez apuntados todos los participantes, te toca regalar a:</p>
-      <p className="verdict">{name}</p>
-      <p className="note">Nadie más lo ha visto y las respuestas de los demás ya se han borrado. Guárdalo bien esta vez.</p>
+      <h1 className="heading">Hola, Pablo</h1>
+      <PabloPanel
+        token={token}
+        status={status}
+        lock={lock}
+        lockFingerprint={lock ? await fingerprint(lock) : null}
+        missing={SUBMITTERS.length - done.length}
+        sealed={sealed}
+      />
     </section>
   );
 }

@@ -5,13 +5,15 @@ import path from "node:path";
 // Almacenamiento mínimo. En producción, Redis de Upstash por su API REST
 // (sin SDK, para que sea fácil de auditar). En local, un JSON en .data/.
 //
-// Lo único que se guarda:
-//   ai:done    conjunto con los ids de quienes ya han apuntado (es público en la web)
-//   ai:picks   hash id → respuesta cifrada (se borra entero al mandar el correo)
-//   ai:status  "collecting" | "conflict" | "sent"
-//   ai:result  el nombre que le toca a Pablo, cifrado, para su enlace (se crea al final)
-//   ai:mail    candado para no mandar el correo dos veces
-//   ai:cooldown:<id>  freno de un minuto para no reenviar enlaces en bucle
+// Lo único que se guarda (nada de esto lo puede leer el servidor salvo el
+// estado y quién ha apuntado):
+//   evr:lock     candado público de Pablo (su llave pública)
+//   evr:done     conjunto con los ids de quienes ya han apuntado (es público en la web)
+//   evr:sealed   hash id → respuesta cifrada con el candado de Pablo
+//   evr:bag      al terminar: las respuestas cifradas mezcladas, SIN decir de quién es cada una
+//   evr:status   "collecting" | "ready" | "conflict" | "done"
+//   evr:notified candado para no avisar a Pablo dos veces por la misma ronda
+//   evr:cooldown:<id>  freno de un minuto para no reenviar enlaces en bucle
 
 interface Kv {
   hset(key: string, field: string, value: string): Promise<void>;
@@ -22,7 +24,18 @@ interface Kv {
   /** Devuelve false si `nx` estaba puesto y la clave ya existía. */
   set(key: string, value: string, opts?: { nx?: boolean; ex?: number }): Promise<boolean>;
   del(...keys: string[]): Promise<void>;
+  /** Operación atómica: en Redis es un script Lua; en el fichero, la misma lógica en JS. */
+  atomic(op: AtomicOp, keys: string[], args: string[]): Promise<string>;
 }
+
+/**
+ * Cambios de estado que tienen que ser de una pieza, para que dos peticiones
+ * a la vez no dejen la ronda a medias (p. ej. guardar justo cuando Pablo cierra).
+ */
+type AtomicOp = {
+  lua: string;
+  js: (get: (k: string) => string | null, data: FileData, keys: string[], args: string[]) => string;
+};
 
 // --- Upstash (producción) -------------------------------------------------
 
@@ -63,6 +76,7 @@ function upstashKv(url: string, token: string): Kv {
     async del(...keys) {
       await call(["DEL", ...keys]);
     },
+    atomic: (op, keys, args) => call<string>(["EVAL", op.lua, keys.length, ...keys, ...args]),
   };
 }
 
@@ -133,6 +147,7 @@ function fileKv(file: string): Kv {
           delete d.strings[key];
         }
       }),
+    atomic: (op, keys, args) => tx((d) => op.js((k) => liveString(d, k)?.value ?? null, d, keys, args)),
   };
 }
 
@@ -151,38 +166,172 @@ function createKv(): Kv {
 let kv: Kv | undefined;
 const db = () => (kv ??= createKv());
 
-export type Status = "collecting" | "conflict" | "sent";
+/**
+ * waiting-key: Pablo todavía no ha creado su candado.
+ * collecting:  apuntando.
+ * ready:       están los diez; Pablo tiene que abrir su enlace. No se puede cambiar nada.
+ * conflict:    al abrirlo, Pablo vio que no cuadra (dos personas con el mismo nombre).
+ * done:        Pablo ya tiene su nombre. Es definitivo: ya no se puede cambiar nada.
+ */
+export type Status = "waiting-key" | "collecting" | "ready" | "conflict" | "done";
 
 const K = {
-  done: "ai:done",
-  picks: "ai:picks",
-  status: "ai:status",
-  mailLock: "ai:mail",
-  result: "ai:result",
-  cooldown: (id: string) => `ai:cooldown:${id}`,
+  lock: "evr:lock",
+  done: "evr:done",
+  sealed: "evr:sealed",
+  bag: "evr:bag",
+  status: "evr:status",
+  notified: "evr:notified",
+  quota: () => `evr:quota:${new Date().toISOString().slice(0, 10)}`,
+  cooldown: (id: string) => `evr:cooldown:${id}`,
 };
+
+// ---- Operaciones atómicas --------------------------------------------------
+
+/** Guarda una respuesta si la ronda está abierta y se cifró con el candado actual. */
+const SAVE_SEALED: AtomicOp = {
+  lua: `
+    local status = redis.call("GET", KEYS[1])
+    if status == "ready" or status == "done" then return "closed" end
+    if redis.call("GET", KEYS[2]) ~= ARGV[3] then return "stale" end
+    redis.call("HSET", KEYS[3], ARGV[1], ARGV[2])
+    redis.call("SADD", KEYS[4], ARGV[1])
+    return "ok"`,
+  js: (get, d, [status, lock, sealed, done], [giver, value, expectedLock]) => {
+    if (get(status) === "ready" || get(status) === "done") return "closed";
+    if (get(lock) !== expectedLock) return "stale";
+    d.hashes[sealed] = { ...d.hashes[sealed], [giver]: value };
+    d.sets[done] = Array.from(new Set([...(d.sets[done] ?? []), giver]));
+    return "ok";
+  },
+};
+
+/** Si ya ha apuntado todo el mundo, pasa a "ready". Nunca saca de "ready" ni de "done". */
+const MARK_READY_IF_COMPLETE: AtomicOp = {
+  lua: `
+    local status = redis.call("GET", KEYS[1])
+    if status == "ready" or status == "done" then return status end
+    if redis.call("SCARD", KEYS[2]) >= tonumber(ARGV[1]) then
+      redis.call("SET", KEYS[1], "ready")
+      return "ready"
+    end
+    redis.call("SET", KEYS[1], "collecting")
+    return "collecting"`,
+  js: (get, d, [status, done], [total]) => {
+    const current = get(status);
+    if (current === "ready" || current === "done") return current;
+    const next = (d.sets[done] ?? []).length >= Number(total) ? "ready" : "collecting";
+    d.strings[status] = { value: next };
+    return next;
+  },
+};
+
+/** Pablo confirma que cuadra: queda solo la bolsa mezclada y la ronda se cierra. */
+const FINISH: AtomicOp = {
+  lua: `
+    if redis.call("GET", KEYS[1]) ~= "ready" then return "skip" end
+    if redis.call("HLEN", KEYS[2]) ~= tonumber(ARGV[2]) then return "skip" end
+    redis.call("SET", KEYS[3], ARGV[1])
+    redis.call("DEL", KEYS[2])
+    redis.call("SET", KEYS[1], "done")
+    return "ok"`,
+  js: (get, d, [status, sealed, bag], [bagJson, count]) => {
+    if (get(status) !== "ready") return "skip";
+    if (Object.keys(d.hashes[sealed] ?? {}).length !== Number(count)) return "skip";
+    d.strings[bag] = { value: bagJson };
+    delete d.hashes[sealed];
+    d.strings[status] = { value: "done" };
+    return "ok";
+  },
+};
+
+/** Pablo avisa de que no cuadra: se reabre para corregir. */
+const MARK_CONFLICT: AtomicOp = {
+  lua: `
+    if redis.call("GET", KEYS[1]) ~= "ready" then return "skip" end
+    redis.call("SET", KEYS[1], "conflict")
+    redis.call("DEL", KEYS[2])
+    return "ok"`,
+  js: (get, d, [status, notified]) => {
+    if (get(status) !== "ready") return "skip";
+    d.strings[status] = { value: "conflict" };
+    delete d.strings[notified];
+    return "ok";
+  },
+};
+
+/** Candado nuevo de Pablo: empieza de cero. No se puede una vez terminado. */
+const REPLACE_LOCK: AtomicOp = {
+  lua: `
+    if redis.call("GET", KEYS[1]) == "done" then return "closed" end
+    redis.call("DEL", KEYS[3], KEYS[4], KEYS[5], KEYS[6])
+    redis.call("SET", KEYS[2], ARGV[1])
+    redis.call("SET", KEYS[1], "collecting")
+    return "ok"`,
+  js: (get, d, [status, lock, sealed, done, bag, notified], [publicKey]) => {
+    if (get(status) === "done") return "closed";
+    delete d.hashes[sealed];
+    delete d.sets[done];
+    delete d.strings[bag];
+    delete d.strings[notified];
+    d.strings[lock] = { value: publicKey };
+    d.strings[status] = { value: "collecting" };
+    return "ok";
+  },
+};
+
+/** Cuenta un correo de enlace en el tope diario. */
+const COUNT_QUOTA: AtomicOp = {
+  lua: `
+    local n = redis.call("INCR", KEYS[1])
+    if n == 1 then redis.call("EXPIRE", KEYS[1], 172800) end
+    return tostring(n)`,
+  js: (get, d, [key]) => {
+    const n = Number(get(key) ?? "0") + 1;
+    d.strings[key] = { value: String(n), expiresAt: Date.now() + 172_800_000 };
+    return String(n);
+  },
+};
+
+// ---- API del almacén -------------------------------------------------------
 
 export const store = {
   async status(): Promise<Status> {
+    if (!(await db().get(K.lock))) return "waiting-key";
     return ((await db().get(K.status)) as Status | null) ?? "collecting";
   },
-  setStatus: (status: Status) => db().set(K.status, status).then(() => undefined),
+
+  /** Candado público de Pablo, o null si aún no lo ha creado. */
+  lock: () => db().get(K.lock),
+  /** Pone un candado nuevo y empieza de cero: lo cifrado con el anterior ya no sirve. */
+  replaceLock: (publicKey: string) =>
+    db().atomic(REPLACE_LOCK, [K.status, K.lock, K.sealed, K.done, K.bag, K.notified], [publicKey]) as Promise<
+      "ok" | "closed"
+    >,
 
   doneIds: () => db().smembers(K.done),
 
-  async savePick(giver: string, sealedPick: string) {
-    await db().hset(K.picks, giver, sealedPick);
-    await db().sadd(K.done, giver);
+  saveSealed: (giver: string, sealed: string, expectedLock: string) =>
+    db().atomic(SAVE_SEALED, [K.status, K.lock, K.sealed, K.done], [giver, sealed, expectedLock]) as Promise<
+      "ok" | "closed" | "stale"
+    >,
+  markReadyIfComplete: (total: number) =>
+    db().atomic(MARK_READY_IF_COMPLETE, [K.status, K.done], [String(total)]) as Promise<Status>,
+
+  sealedByGiver: () => db().hgetall(K.sealed),
+  finish: (bag: string[], count: number) =>
+    db().atomic(FINISH, [K.status, K.sealed, K.bag], [JSON.stringify(bag), String(count)]),
+  markConflict: () => db().atomic(MARK_CONFLICT, [K.status, K.notified], []),
+  async bag(): Promise<string[] | null> {
+    const raw = await db().get(K.bag);
+    return raw ? (JSON.parse(raw) as string[]) : null;
   },
-  sealedPicks: () => db().hgetall(K.picks),
-  deleteAllPicks: () => db().del(K.picks),
 
-  saveResult: (sealed: string) => db().set(K.result, sealed).then(() => undefined),
-  sealedResult: () => db().get(K.result),
-
-  lockMail: () => db().set(K.mailLock, "1", { nx: true }),
-  unlockMail: () => db().del(K.mailLock),
+  claimNotification: () => db().set(K.notified, "1", { nx: true }),
+  releaseNotification: () => db().del(K.notified),
 
   /** true si se puede mandar el enlace ahora; false si se pidió hace menos de un minuto. */
   claimLinkCooldown: (id: string) => db().set(K.cooldown(id), "1", { nx: true, ex: 60 }),
+  /** Correos de enlace mandados hoy (contando este). */
+  countLinkEmail: async () => Number(await db().atomic(COUNT_QUOTA, [K.quota()], [])),
 };
