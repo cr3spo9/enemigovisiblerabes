@@ -25,7 +25,7 @@ Qué puedes comprobar en el código:
 - No se registra en logs ningún nombre elegido.
 - Al volver a entrar con tu enlace no se te enseña lo que pusiste: solo puedes sustituirlo, y como mucho 5 veces (para que nadie vaya probando nombres hasta deducir el de Pablo).
 - Cada uno solo puede apuntar con su enlace personal, que llega a su propio correo. Nadie puede apuntar por otro.
-- Si al final dos personas han puesto el mismo nombre, no se manda nada. La portada lo avisa (sin decir quiénes) y cada uno puede corregirlo con su enlace.
+- Si al final dos personas han puesto el mismo nombre, no se manda nada a Pablo. Solo le llega un aviso por correo al organizador (Crespo), sin decir quiénes ni qué nombre, para que pida por el grupo que cada uno lo revise. La portada y el mensaje al guardar no lo enseñan, para que nadie pueda ir probando nombres a ver cuál choca.
 - El correo a Pablo no lleva el nombre, solo un enlace: así no queda en la carpeta de enviados de la cuenta de la app.
 - Una vez cerrada la ronda, ya no se puede cambiar nada.
 

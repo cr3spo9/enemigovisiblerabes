@@ -2,7 +2,7 @@ import "server-only";
 import { decryptPick, encryptPick, linkToken } from "./crypto";
 import { leftover } from "./leftover";
 import { emailOf, sendMail } from "./mail";
-import { FORGETFUL_ID, SUBMITTERS, findParticipant } from "./participants";
+import { FORGETFUL_ID, ORGANIZER_ID, SUBMITTERS, findParticipant } from "./participants";
 import { store, type Status } from "./store";
 import { baseUrl } from "./url";
 
@@ -19,7 +19,8 @@ export async function pabloUrl(): Promise<string> {
  *   1. Si todavía falta gente, no descifra nada.
  *   2. Si están los diez, descifra las respuestas solo en memoria y calcula
  *      el único nombre que nadie ha puesto.
- *   3. Si dos personas han puesto el mismo nombre, marca "conflict" (sin decir quiénes).
+ *   3. Si dos personas han puesto el mismo nombre, marca "conflict" y se lo
+ *      dice solo al organizador, por correo y sin decir quiénes.
  *   4. Si cuadra, guarda cifrado el nombre de Pablo, BORRA todas las respuestas
  *      y le manda por correo un enlace para verlo (el nombre no va en el correo).
  *
@@ -34,7 +35,10 @@ export async function afterSave(): Promise<Status> {
 
   const outcome = leftover(SUBMITTERS.map((p) => decryptPick(p.id, sealed[p.id])));
   if (!outcome.ok) {
-    await store.setStatusIfCurrent(version, "conflict");
+    const before = await store.status();
+    const changed = (await store.setStatusIfCurrent(version, "conflict")) === "ok";
+    // Solo se avisa al organizador, y solo al entrar en conflicto (no en cada guardado).
+    if (changed && before !== "conflict") await notifyOrganizerOfConflict();
     return store.status();
   }
 
@@ -59,6 +63,32 @@ export async function afterSave(): Promise<Status> {
     console.error("No se pudo mandar el correo a Pablo.");
   }
   return "done";
+}
+
+/**
+ * Avisa al organizador de que hay un nombre repetido. No dice quiénes ni qué
+ * nombre: eso la web no lo sabe sin descifrar, y no se lo cuenta a nadie.
+ * El conflicto no se enseña en la portada ni al guardar, para que nadie pueda
+ * ir probando nombres a ver cuál choca.
+ */
+async function notifyOrganizerOfConflict(): Promise<void> {
+  try {
+    await sendMail({
+      to: emailOf(ORGANIZER_ID),
+      subject: "Enemigo visible Rabes: hay un nombre repetido",
+      text: [
+        `Hola, ${findParticipant(ORGANIZER_ID)!.name}:`,
+        "",
+        "Ya han apuntado los diez, pero dos personas han puesto el mismo nombre, así que no se puede calcular el de Pablo.",
+        "La web no sabe quiénes son ni qué nombre es.",
+        "",
+        "Pide por el grupo que cada uno revise el correo del sorteo y, si se equivocó, lo corrija con su enlace.",
+        `En cuanto cuadre, a Pablo le llegará su enlace solo: ${await baseUrl()}`,
+      ].join("\n"),
+    });
+  } catch {
+    console.error("No se pudo avisar al organizador del conflicto.");
+  }
 }
 
 /** Lo que ve Pablo al abrir su enlace, cuando la ronda está cerrada. */

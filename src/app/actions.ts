@@ -80,11 +80,8 @@ export async function savePick(_prev: FormState, formData: FormData): Promise<Fo
 
   const status = await afterSave();
   refresh();
-  const messages: Record<Status, string> = {
-    collecting: "Guardado. Si te has equivocado, elige otro y vuelve a guardar.",
-    conflict:
-      "Guardado. Ya estamos todos, pero dos personas han puesto el mismo nombre. Revisa el correo del sorteo por si te equivocaste.",
-    done: "Guardado. Eras el último: a Pablo ya le ha llegado su enlace.",
-  };
-  return { ok: true, status, message: messages[status] };
+  // Un conflicto no se le dice a quien guarda (solo al organizador, por correo):
+  // así nadie puede ir probando nombres a ver cuál choca.
+  if (status === "done") return { ok: true, message: "Guardado. Eras el último: a Pablo ya le ha llegado su enlace." };
+  return { ok: true, message: "Guardado. Si te has equivocado, elige otro y vuelve a guardar." };
 }

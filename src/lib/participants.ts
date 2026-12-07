@@ -21,6 +21,9 @@ export type Participant = (typeof PARTICIPANTS)[number];
 /** Quien perdió el correo del sorteo. No apunta nada: recibe su nombre por correo. */
 export const FORGETFUL_ID: ParticipantId = "pablo";
 
+/** Quien organiza. Es el único que se entera de los conflictos (sin saber quiénes ni qué nombre). */
+export const ORGANIZER_ID: ParticipantId = "crespo";
+
 /** Los que tienen que apuntar a quién les tocó (todos menos Pablo). */
 export const SUBMITTERS = PARTICIPANTS.filter((p) => p.id !== FORGETFUL_ID);
 

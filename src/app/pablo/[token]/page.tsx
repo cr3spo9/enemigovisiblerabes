@@ -39,7 +39,7 @@ async function Reveal({ params }: { params: PageProps<"/pablo/[token]">["params"
         <h2 className="section">Resolución</h2>
         <h1 className="heading">Hola, Pablo</h1>
         <p className="lead">
-          Todavía no está: {missing === 1 ? "falta 1 por apuntar" : missing > 1 ? `faltan ${missing} por apuntar` : "hay un nombre repetido que tienen que corregir"}.
+          Todavía no está: {missing === 1 ? "falta 1 por apuntar" : missing > 1 ? `faltan ${missing} por apuntar` : "están todos, falta que cuadre"}.
           Te llegará un correo cuando esté. <Link href="/">Mira quién falta</Link>.
         </p>
       </section>

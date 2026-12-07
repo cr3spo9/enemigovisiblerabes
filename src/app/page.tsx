@@ -2,11 +2,14 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { displayEmailOf } from "@/lib/mail";
 import { FORGETFUL_ID, PARTICIPANTS, SUBMITTERS } from "@/lib/participants";
-import { store, type Status } from "@/lib/store";
+import { store } from "@/lib/store";
 import { Boletin } from "./boletin";
 import { RequestLinkForm } from "./request-link-form";
 
 const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL;
+
+/** Lo que se enseña en público: el conflicto no aparece (solo le llega al organizador). */
+type PublicStatus = "collecting" | "done";
 
 export default function Home() {
   return (
@@ -40,7 +43,9 @@ export default function Home() {
 
 async function LiveStatus() {
   await connection(); // siempre en directo, nunca prerenderizado
-  const [done, status] = await Promise.all([store.doneIds(), store.status()]);
+  const [done, stored] = await Promise.all([store.doneIds(), store.status()]);
+  // Un conflicto solo se le cuenta al organizador por correo; en público se ve como "apuntando".
+  const status: PublicStatus = stored === "done" ? "done" : "collecting";
   return (
     <>
       <StatusTable done={status === "done" ? SUBMITTERS.map((p) => p.id) : done} status={status} />
@@ -50,18 +55,14 @@ async function LiveStatus() {
 }
 
 /** Pedir el enlace personal. Cuando ya está todo enviado, no hace falta. */
-function LinkRequest({ status }: { status: Status }) {
+function LinkRequest({ status }: { status: PublicStatus }) {
   return (
     <section className="block">
-      <h2 className="section">
-        {status === "done" ? "Pablo, ¿no te ha llegado?" : status === "conflict" ? "¿Tienes que corregirlo?" : "¿Te falta apuntarlo?"}
-      </h2>
+      <h2 className="section">{status === "done" ? "Pablo, ¿no te ha llegado?" : "¿Te falta apuntarlo o corregirlo?"}</h2>
       <p className="note">
         {status === "done"
           ? "Pide aquí otra vez tu enlace para ver a quién te toca."
-          : status === "conflict"
-            ? "Pide tu enlace, vuelve a elegir y se sustituye lo que pusiste."
-            : "Elige tu nombre y te mandamos tu enlace personal al correo."}
+          : "Elige tu nombre y te mandamos tu enlace personal al correo. Si ya lo apuntaste, al volver a elegir se sustituye."}
       </p>
       <RequestLinkForm
         people={(status === "done" ? PARTICIPANTS.filter((p) => p.id === FORGETFUL_ID) : SUBMITTERS).map(
@@ -72,14 +73,14 @@ function LinkRequest({ status }: { status: Status }) {
   );
 }
 
-function StatusTable({ done, status }: { done: string[]; status: Status }) {
+function StatusTable({ done, status }: { done: string[]; status: PublicStatus }) {
   const doneSet = new Set(done);
   const missing = SUBMITTERS.filter((p) => !doneSet.has(p.id));
   const finished = SUBMITTERS.filter((p) => doneSet.has(p.id));
 
   let summary: string;
   if (status === "done") summary = "Ya estamos todos. Pablo tiene su enlace";
-  else if (status === "conflict") summary = "Estamos todos, pero hay un nombre repetido";
+  else if (missing.length === 0) summary = "Ya estamos todos";
   else if (missing.length === 1) summary = `Solo falta ${missing[0].name}`;
   else summary = `Faltan ${missing.length} de ${SUBMITTERS.length}`;
 
@@ -88,12 +89,6 @@ function StatusTable({ done, status }: { done: string[]; status: Status }) {
       <p className="summary" role="status">
         {summary}
       </p>
-      {status === "conflict" ? (
-        <p className="alert">
-          Dos personas han puesto el mismo nombre, así que no se puede calcular el de Pablo. Revisad el correo del sorteo
-          y, si os equivocasteis, corregidlo con vuestro enlace.
-        </p>
-      ) : null}
       <table className="table">
         <thead>
           <tr>
